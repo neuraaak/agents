@@ -31,10 +31,11 @@ input, the agent must **on its own**:
 0. Resolve the store root (see above). In an internal context, follow
    `common/internal-context.md`: it also governs whether anything may be
    written at all.
-1. Read `<store>/global/MEMORY.md`, then the relevant
-   `<store>/global/<fact>.md` files it points to.
+1. Read `<store>/global/MEMORY.md` — the index only.
 2. Compute the current project slug (see *Project slug* below) and read
-   `<store>/projects/<slug>/MEMORY.md`, then the relevant fact files.
+   `<store>/projects/<slug>/MEMORY.md` — the index only. Fact files of either
+   layer are opened **on demand**, when an index hook matches the task at
+   hand — not all at session start.
 3. Briefly notify the user that the memory is being read, **naming the root
    that was resolved**.
 4. Then proceed to handle the user's input.
@@ -135,6 +136,20 @@ infrastructure or conventions belongs to the internal store.
   `MEMORY.md`. Create the folder and index if they do not exist.
 - Do not memorize what the repo or git already records (code structure, past
   fixes, history). Never store secrets (see `security.md`).
+
+### Keeping the store light
+
+Budgets per layer: **≤ 30 index entries**, **≤ 5 KB per fact file**.
+
+- **On every write, without asking:** keep the touched fact under 5 KB; when
+  it records finished work, cut it down to the lesson that still applies (the
+  log belongs to git or `remember`). When a merge removes a fact, update its
+  index line and every `[[name]]` that pointed to it.
+- **When a write leaves the layer over budget:** say so in one line and offer
+  a consolidation pass. Run it only on the user's go, after copying the layer
+  to a dated backup beside it — the store has no history.
+- Never maintain a layer you only read (the personal `global/` in an internal
+  context, or a read-only store).
 
 ### Session-log companion
 
