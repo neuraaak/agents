@@ -10,16 +10,16 @@ scope here (they live in the `ezai-*` skills).
    not assume it.
 2. **No observable convention** (new repo, empty surface) — fall back on the
    context:
-   - **internal / private** → **French**
-   - **public / personal** → **English** (the default convention of online
-     development)
+   - **private or internal** → **French**
+   - **public** → **English** (the default convention of online development)
 
-The internal→French fallback is a **default, not an override**: a private
+The private→French fallback is a **default, not an override**: a private
 repository whose history is English stays English. Rule 1 always outranks it.
 
-Private/internal is detected with the signals listed in
-`common/internal-context.md`: private repo, no public registry publication,
-proprietary or absent license, corporate hosting.
+Private is read directly from the repository's visibility, personal or not; a
+repository with no remote, or whose visibility cannot be read, counts as
+private. Internal is the professional context detected by
+`common/internal-context.md`. Either one is enough for French.
 
 ### Observing the convention, per surface
 

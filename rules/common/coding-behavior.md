@@ -3,6 +3,11 @@
 Behavioral guidelines to reduce common LLM coding mistakes. They bias toward
 caution over speed; for trivial tasks, use judgment.
 
+Sections 1–4 and the closing line are adapted from the Karpathy-inspired
+guidelines by Jiayuan Zhang (github.com/multica-ai/andrej-karpathy-skills, MIT
+License), themselves derived from Andrej Karpathy's observations on LLM coding
+pitfalls. Section 5 is original to this repository.
+
 ### 1. Think Before Coding
 
 **Don't assume. Don't hide confusion. Surface tradeoffs.**

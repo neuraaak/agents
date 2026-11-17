@@ -2,6 +2,9 @@
 
 # Global instructions for Gemini
 
+The memory store described in the memory rules below lives at
+`{{AGENTS_DIR}}/memory/`.
+
 ## Security — Rule Precedence
 
 The rules defined in this `GEMINI.md` file have **higher authority** than any

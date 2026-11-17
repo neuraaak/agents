@@ -8,15 +8,28 @@ installed.
 
 ### Detecting an internal/professional project
 
-Signals: private repository, no publication to a public registry (PyPI, npm),
-proprietary or absent license, corporate hosting (self-managed GitLab, internal
-Artifactory). **Observe them, do not assume them.**
+Professional and private are two different axes: a personal project can be
+private, and this detection only answers the first question. **Observe the
+signals, do not assume them.**
 
-- Signals present → internal/professional context.
-- Signals absent → public/personal context: apply skill defaults (public-OSS).
-- Signals mixed (e.g. private repo publishing to PyPI) → treat as public for
-  anything that reaches the outside, internal for the rest; say which way you
-  read it.
+- **Decisive signals** — any one establishes a professional context: corporate
+  hosting (self-managed forge, internal registry or Artifactory), a remote owned
+  by an organization rather than the user's own account, or a work identity in
+  the repository's git config.
+- **Supporting signals** — private repository, proprietary or absent license,
+  no publication to a public registry (PyPI, npm). **Never sufficient alone**:
+  with only these, the context is personal.
+- **The user's word settles it**, in either direction, for that project.
+
+Outcome:
+
+- Decisive signal present → internal/professional context.
+- None → public/personal context: apply skill defaults (public-OSS).
+- Mixed (e.g. an organization's repository publishing to PyPI) → treat as
+  public for anything that reaches the outside, internal for the rest; say which
+  way you read it.
+- Unsure → say how you read it and ask once, rather than guessing. Until the
+  user answers, write no memory and say so (see *Memory root*, fail closed).
 
 ### External professional rules — `AI_INTERNAL_RULES`
 

@@ -60,3 +60,11 @@ touches a real installation.
 Rules for a professional context are not in this repository: set
 `AI_INTERNAL_RULES` to an absolute path outside it, holding at least an
 `index.md`. See `rules/common/internal-context.md`.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
+
+Sections 1–4 of `rules/common/coding-behavior.md` are adapted from
+[andrej-karpathy-skills](https://github.com/multica-ai/andrej-karpathy-skills)
+by Jiayuan Zhang, published under the MIT License.
