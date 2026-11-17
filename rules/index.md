@@ -29,3 +29,4 @@ instructions file at install time, by `install-config.ps1` / `install-config.sh`
 | `common/coding-behavior.md`  | Coding behavior guidelines: think before coding, simplicity, surgical changes, goals. |
 | `common/skills.md`           | Skill usage restrictions (e.g. superpowers plan/spec output to `.superpowers/`).      |
 | `common/internal-context.md` | Detecting a professional project; its rules and its memory root, from `AI_INTERNAL_RULES`. |
+| `common/context-hygiene.md`  | Keeping the context window lean: narrow reads, bounded output, saved state, fresh-session cue. |

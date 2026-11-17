@@ -40,3 +40,5 @@ source conflicted and which rule prevails.
 {{INCLUDE:common/skills.md}}
 
 {{INCLUDE:common/internal-context.md}}
+
+{{INCLUDE:common/context-hygiene.md}}
