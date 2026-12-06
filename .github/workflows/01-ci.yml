@@ -33,7 +33,7 @@ jobs:
         run: bash tests/test-install-config.sh
 
       - name: ShellCheck
-        run: shellcheck --severity=warning install-config.sh tests/*.sh
+        run: shellcheck --severity=warning install-config.sh scripts/*.sh tests/*.sh
 
       - name: Markdownlint
         uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25.1.0
