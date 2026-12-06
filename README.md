@@ -1,5 +1,8 @@
 # agents
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![CI](https://github.com/neuraaak/agents/actions/workflows/ci.yml/badge.svg)](https://github.com/neuraaak/agents/actions/workflows/ci.yml)
+
 One set of personal instructions for every AI coding agent. The rules are
 written once in `rules/common/`, and an installer distributes them to each
 provider's own instructions file.
@@ -48,6 +51,13 @@ code if anything is off.
 Covers the rendering mechanics and the installer's guards against a rule file
 outside `rules/`. It uses its own fixtures and a temporary `HOME`; it never
 touches a real installation.
+
+## Add a rule
+
+1. Write the rule in a new file under `rules/common/`.
+2. Add a line for it in `rules/index.md`.
+3. Re-run the installer (`install-config.cmd` or `./install-config.sh`) with
+   the same options as before, then `--verify`.
 
 ## Layout
 
