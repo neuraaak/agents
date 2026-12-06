@@ -55,7 +55,8 @@ touches a real installation.
 ## Add a rule
 
 1. Write the rule in a new file under `rules/common/`.
-2. Add a line for it in `rules/index.md`.
+2. Add a line for it in `rules/index.md`, and a `{{INCLUDE:common/<file>.md}}`
+   line in `templates/AGENTS.template.md` and `templates/GEMINI.template.md`.
 3. Re-run the installer (`install-config.cmd` or `./install-config.sh`) with
    the same options as before, then `--verify`.
 
