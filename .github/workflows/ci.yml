@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tests de l'installeur
+        run: bash tests/test-install-config.sh
+
+      - name: ShellCheck
+        run: shellcheck --severity=warning install-config.sh tests/*.sh
+
+      - name: Markdownlint
+        uses: DavidAnson/markdownlint-cli2-action@v20
+        with:
+          globs: "**/*.md"
+
+      - name: Verification des {{INCLUDE:}}
+        run: |
+          status=0
+          for ref in $(grep -ohE '\{\{INCLUDE:[^}]+\}\}' templates/*.md | sed -E 's/^\{\{INCLUDE:(.*)\}\}$/\1/' | sort -u); do
+            if [ -f "rules/$ref" ]; then
+              echo "OK   rules/$ref"
+            else
+              echo "MANQUANT rules/$ref"
+              status=1
+            fi
+          done
+          exit $status
