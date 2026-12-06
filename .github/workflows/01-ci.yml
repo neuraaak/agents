@@ -1,10 +1,13 @@
-name: CI
+name: 01 · CI
+
+# Quality gate. Runs on PRs, and as the release gate via workflow_call from
+# 02-tag-sync (no bare `push` trigger: one CI run per change on main).
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
+  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read

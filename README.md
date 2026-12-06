@@ -1,7 +1,7 @@
 # agents
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![CI](https://github.com/neuraaak/agents/actions/workflows/ci.yml/badge.svg)](https://github.com/neuraaak/agents/actions/workflows/ci.yml)
+[![CI](https://github.com/neuraaak/agents/actions/workflows/01-ci.yml/badge.svg)](https://github.com/neuraaak/agents/actions/workflows/01-ci.yml)
 
 One set of personal instructions for every AI coding agent. The rules are
 written once in `rules/common/`, and an installer distributes them to each
