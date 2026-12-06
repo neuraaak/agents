@@ -1,4 +1,11 @@
+# Normalisation par defaut : LF dans le depot, conversion selon la plateforme.
+* text=auto
+
 # core.autocrlf=true sur cette machine : sans cette regle, un checkout Windows
 # ecrit install-config.sh en CRLF et le shebang devient inexploitable depuis
 # WSL ou un partage monte sous Linux.
 *.sh text eol=lf
+
+# Scripts Windows : CRLF au checkout, attendu par cmd.exe et PowerShell.
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
