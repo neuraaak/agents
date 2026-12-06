@@ -1,4 +1,4 @@
-# .agents
+# agents
 
 One set of personal instructions for every AI coding agent. The rules are
 written once in `rules/common/`, and an installer distributes them to each
