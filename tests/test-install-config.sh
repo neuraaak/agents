@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Le motif `[ cond ]` puis `assert "..." $?` lit volontairement le statut
+# de la condition : SC2319 est un faux positif ici.
+# shellcheck disable=SC2319
 # Tests de install-config.sh : rendu des templates, garde-fous {{INCLUDE:}},
 # detection de --verify. Tout se joue dans un depot factice et un HOME
 # temporaire : ni le depot reel ni le HOME de l'utilisateur ne sont touches.
