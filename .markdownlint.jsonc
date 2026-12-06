@@ -1,0 +1,12 @@
+{
+  // Regles reglees pour que les fichiers actuels passent.
+  "default": true,
+  // Tableaux et templates depassent volontairement 80 colonnes.
+  "MD013": false,
+  // Les rules commencent par un titre de niveau 2 (inlinees dans les templates).
+  "MD041": false,
+  // Blocs de code sans langage tolere.
+  "MD040": false,
+  // Alignement des tableaux non impose.
+  "MD060": false
+}

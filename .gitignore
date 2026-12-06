@@ -24,3 +24,8 @@ Thumbs.db
 # (install.sh, CLI amont, marketplace) ou edites en place via les symlinks
 # ~/.claude/skills. Ce depot ne suit plus aucun skill.
 /skills/
+
+# Secrets et surcharges locales
+.env
+*.local.*
+.claude/settings.local.json

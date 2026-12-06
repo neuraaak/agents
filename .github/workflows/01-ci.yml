@@ -1,0 +1,54 @@
+name: 01 · CI
+
+# Quality gate. Runs on PRs, and as the release gate via workflow_call from
+# 02-tag-sync (no bare `push` trigger: one CI run per change on main).
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: VERSION en semver
+        run: |
+          version=$(cat VERSION)
+          semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if [[ $version =~ $semver ]]; then
+            echo "OK   VERSION=$version"
+          else
+            echo "::error file=VERSION::VERSION n'est pas en semver X.Y.Z : '$version'"
+            exit 1
+          fi
+
+      - name: Tests de l'installeur
+        run: bash tests/test-install-config.sh
+
+      - name: ShellCheck
+        run: shellcheck --severity=warning install-config.sh scripts/*.sh tests/*.sh
+
+      - name: Markdownlint
+        uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25.1.0
+        with:
+          globs: "**/*.md"
+
+      - name: Verification des {{INCLUDE:}}
+        run: |
+          status=0
+          for ref in $(grep -ohE '\{\{INCLUDE:[^}]+\}\}' templates/*.md | sed -E 's/^\{\{INCLUDE:(.*)\}\}$/\1/' | sort -u); do
+            if [ -f "rules/$ref" ]; then
+              echo "OK   rules/$ref"
+            else
+              echo "MANQUANT rules/$ref"
+              status=1
+            fi
+          done
+          exit $status
