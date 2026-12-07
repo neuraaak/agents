@@ -6,6 +6,22 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-08
+
+### Ajouté
+
+- Suggestion de suivi durable via un TODO concis relié aux issues de la
+  forge, avec détection des doublons et priorité aux connecteurs disponibles.
+- Mémorisation des refus explicites de ce workflow avec leur périmètre,
+  pour éviter les sollicitations répétées.
+
+### Modifié
+
+- Validation adaptée aux risques du changement, fondée sur les commandes
+  existantes et leur portée réelle, sans affaiblir les contrôles pour passer.
+- Vérification ciblée des affirmations documentaires contre le code ou la
+  configuration concernés.
+
 ## [1.0.0] - 2026-12-06
 
 Première version taguée.
@@ -48,5 +64,6 @@ Résumé de l'historique git avant ce changelog :
 - Nouvelles rules : sécurité, honnêteté directe, commits, hygiène du
   contexte, bornes de la mémoire.
 
-[Unreleased]: https://github.com/neuraaak/agents/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/neuraaak/agents/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/neuraaak/agents/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/neuraaak/agents/releases/tag/v1.0.0

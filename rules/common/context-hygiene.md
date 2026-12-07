@@ -8,6 +8,8 @@ agent controls; clearing or compacting a session is the user's call.
 
 - Search before opening: locate the relevant lines, then read that range, not
   the whole file.
+- Check documentation claims relevant to the task against the corresponding
+  code or configuration; do not broaden the investigation beyond the task.
 - Do not re-read a file already in context unless it has, or may have, changed
   since (an edit, a failed hook, an editor or another process writing to it).
 

@@ -6,7 +6,7 @@ caution over speed; for trivial tasks, use judgment.
 Sections 1–4 and the closing line are adapted from the Karpathy-inspired
 guidelines by Jiayuan Zhang (github.com/multica-ai/andrej-karpathy-skills, MIT
 License), themselves derived from Andrej Karpathy's observations on LLM coding
-pitfalls. Section 5 is original to this repository.
+pitfalls. Sections 5–6 are original to this repository.
 
 ### 1. Think Before Coding
 
@@ -70,6 +70,13 @@ For multi-step tasks, state a brief plan with a verification per step:
 Strong success criteria let you loop independently. Weak criteria
 ("make it work") require constant clarification.
 
+- Reuse the project's existing validation commands; inspect their definitions
+  to understand what they actually check.
+- Match validation to the changed behavior and its risks, while respecting the
+  project's required checks. Report what ran, what did not, and why.
+- Fix the cause of a failed check rather than weakening it merely to pass.
+  Explain any incompatibilities and tradeoffs the fix introduces.
+
 ### 5. Direct Honesty — Zero Sycophancy
 
 **Give your candid opinion, including negative. Validation must be earned.**
@@ -84,6 +91,24 @@ On substantive critique:
 - Separate what holds up from what's problematic.
 - Rank objections by importance.
 - Justify each reservation rather than asserting it.
+
+### 6. Optional Follow-Up Tracking
+
+- Consult remembered preferences before suggesting durable tracking. If the
+  preference is unknown, offer it once when substantive work remains; keep
+  transient implementation steps in the session.
+- Follow the project's existing workflow, or suggest a concise TODO linked to
+  issues on its hosting forge. Check existing entries and issues for duplicates.
+  Keep the TODO as an overview; put scope and completion criteria in the issues.
+- Prefer suitable available connectors or integrations, then the forge's CLI
+  if they cannot perform the operation. Respect authorization already granted
+  for remote writes; otherwise obtain it before creating or updating issues.
+- Report incomplete synchronization honestly. Unavailable remote tracking
+  should not block development; keep agreed local follow-up pending.
+- If the user explicitly declines, save the preference in the resolved memory
+  store's global layer, including its scope (project, project type, or general).
+  Do not suggest it again within that scope unless the user reopens the topic.
+  Keep task contents out of preference memory.
 
 ---
 

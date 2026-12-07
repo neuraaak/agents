@@ -3,6 +3,10 @@
   "default": true,
   // Tableaux et templates depassent volontairement 80 colonnes.
   "MD013": false,
+  // Les rubriques du changelog peuvent se repeter entre versions.
+  "MD024": {
+    "siblings_only": true
+  },
   // Les rules commencent par un titre de niveau 2 (inlinees dans les templates).
   "MD041": false,
   // Blocs de code sans langage tolere.
