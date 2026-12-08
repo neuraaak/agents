@@ -17,6 +17,12 @@ Pass that absolute root explicitly with `--root`; never silently substitute the
 personal root when a professional store is unavailable. Each context has its
 own database, with global and project scopes inside it.
 
+**A store shared between workstations** (a synchronized Teams/OneDrive folder)
+never holds its database: pass `--layout pro --db <local path>` to every
+command, the database staying on the workstation. The tool refuses a store
+containing `users/` opened without them. The professional `index.md` declares
+the exact invocation; follow it.
+
 **Reading is a union, writing is routed.** At work, also read the personal
 store's global layer, read-only. Write only to the resolved root. Professional
 memory wins for facts specific to that context.
@@ -27,7 +33,8 @@ Before processing the user's first task:
 
 1. Briefly name the resolved root and the backend being checked.
 2. Try `node <tool> status --root <root>`. If Node and SQLite/FTS5 are available,
-   use `<root>/memory.sqlite3` as the default backend.
+   use `<root>/memory.sqlite3` as the default backend, or the `--db` database of
+   a shared store. Every command below takes the same options.
 3. For a writable SQLite store, run `sync --root <root> --project <project-root>`
    to import Markdown and changes made during fallback use. Markdown bodies
    are preserved; legacy headers gain IDs. Already synchronized files stay

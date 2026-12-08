@@ -80,8 +80,15 @@ memory: a fresh clone starts with an empty store, whoever clones it.
   and that one then wins.
 - Same backend order as the personal store: SQLite by default, the existing
   Markdown layout as fallback, native harness memory as a final read-only
-  recovery source. `common/memory.md` applies unchanged.
-- The path guard above applies to it too: absolute, outside the project.
+  recovery source. `common/memory.md` applies, with the invocation `index.md`
+  declares for a shared store (`--layout`, `--db`).
+- The path guard above applies to it too: absolute, outside the project. The
+  `--db` database is also outside the store itself, on the workstation.
+- **A memory tool shipped in the professional folder** is run only if
+  `index.md` names it and its integrity check passes (the file matches its
+  committed version). Otherwise use the personal tool with the same options.
+  A script is executed, not read: rank 2 authority does not vouch for code
+  anyone with access to the shared folder can modify.
 - **Fail closed.** Internal context detected but no usable memory root
   (variable unset, folder missing, guard failed, not writable) → write
   **nothing**, not even to the personal store, and tell the user that memory is
