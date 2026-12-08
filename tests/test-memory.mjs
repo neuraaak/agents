@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { MemoryStore, parseMarkdown, projectIdentity } from '../scripts/memory.mjs';
@@ -427,4 +427,200 @@ test('a corrupt database is fatal and is never reset as a per-file synchronizati
   assert.match(result.stderr, /not a database/i);
   assert.equal(readFileSync(database, 'utf8'), 'Not a SQLite database');
   assert.equal(readFileSync(path, 'utf8'), before);
+});
+
+// --- Layout pro : store commun synchronise, base locale par poste ---
+
+const me = basename(homedir()).toLowerCase();
+
+async function proFixture(t) {
+  const shared = mkdtempSync(join(tmpdir(), 'agents-memory-shared-'));
+  const local = mkdtempSync(join(tmpdir(), 'agents-memory-local-'));
+  const stores = [];
+  const poste = async (name) => {
+    const store = await MemoryStore.open(shared, { layout: 'pro', db: join(local, `${name}.sqlite3`) });
+    stores.push(store);
+    return store;
+  };
+  t.after(() => {
+    for (const store of stores) store.close();
+    rmSync(shared, { recursive: true, force: true });
+    rmSync(local, { recursive: true, force: true });
+  });
+  return { shared, local, poste };
+}
+
+test('the pro layout refuses a database missing or inside the shared store', async (t) => {
+  const { shared } = await proFixture(t);
+  await assert.rejects(MemoryStore.open(shared, { layout: 'pro' }), /requires --db/);
+  await assert.rejects(MemoryStore.open(shared, { layout: 'pro', db: join(shared, 'x.sqlite3') }), /requires --db/);
+  await assert.rejects(MemoryStore.open(shared, { layout: 'team' }), /Unknown layout/);
+});
+
+test('the pro layout reads global, only its own user folder, projects and groups', async (t) => {
+  const { shared, poste } = await proFixture(t);
+  const body = (name) => `---\nname: ${name}\ndescription: "Fait ${name}"\nmetadata:\n  type: feedback\n---\nContenu ${name}.\n`;
+  markdown(shared, 'global/commun.md', body('commun'));
+  markdown(shared, `users/${me}/perso.md`, body('perso'));
+  markdown(shared, 'users/collegue-x/autre.md', body('autre'));
+  markdown(shared, 'projects/mon-robot/robot.md', body('robot'));
+  markdown(shared, 'projects/outils/outil-hub/vue.md', body('vue'));
+  markdown(shared, 'projects/doublon/a.md', body('a'));
+  markdown(shared, 'projects/groupe/doublon/b.md', body('b'));
+  const store = await poste('a');
+  const result = store.sync();
+  assert.equal(result.inserted, 4);
+  assert.deepEqual(result.errors.map((e) => e.path).sort(), ['projects/doublon', 'projects/groupe/doublon']);
+  assert.match(result.errors[0].error, /PROJECT_NAME_CONFLICT/);
+  assert.deepEqual(store.search().items.map((m) => m.name).sort(), ['commun', 'perso']);
+  const hub = store.project({ key: 'pro:outil-hub', slug: 'outil-hub' });
+  assert.equal(hub.slug, 'outils/outil-hub');
+  assert.deepEqual(store.search({ projectId: hub.id }).items.map((m) => m.name).sort(), ['commun', 'perso', 'vue']);
+  const created = store.insert({ ...fact('nouveau'), scope: 'project' }, hub.id);
+  assert.equal(created.source_path, 'projects/outils/outil-hub/nouveau.md');
+  const mine = store.insert({ ...fact('mienne'), scope: 'project' }, store.userProject().id);
+  assert.equal(mine.source_path, `users/${me}/mienne.md`);
+});
+
+test('a newer revision written by another workstation is taken as is, not as a conflict', async (t) => {
+  const { shared, poste } = await proFixture(t);
+  const a = await poste('a');
+  const b = await poste('b');
+  const original = a.insert(fact());
+  a.flush();
+  assert.equal(b.sync().inserted, 1);
+  a.update(original.id, 1, { content: 'Precision du poste A.' });
+  a.flush();
+  const raw = readFileSync(join(shared, 'global/preference.md'), 'utf8');
+  assert.deepEqual(b.sync(), { inserted: 0, updated: 1, unchanged: 0 });
+  assert.equal(b.get(original.id).revision, 2);
+  assert.equal(b.get(original.id).content, 'Precision du poste A.');
+  assert.deepEqual(b.flush(), { mirrored: 0 });
+  assert.equal(readFileSync(join(shared, 'global/preference.md'), 'utf8'), raw);
+  b.update(original.id, 2, { content: 'Suite du poste B.' });
+  b.flush();
+  assert.equal(a.sync().updated, 1);
+  assert.equal(a.get(original.id).revision, 3);
+  assert.throws(() => a.update(original.id, 2, { content: 'perime' }), /REVISION_CONFLICT/);
+});
+
+test('a OneDrive conflict copy blocks its original until it is merged', async (t) => {
+  const { shared, poste } = await proFixture(t);
+  const store = await poste('a');
+  const original = store.insert(fact());
+  store.flush();
+  const raw = readFileSync(join(shared, 'global/preference.md'), 'utf8');
+  markdown(shared, 'global/preference-POSTE01.md', raw.replace('Une preference durable.', 'Version concurrente.'));
+  markdown(shared, 'global/MEMORY-POSTE01.md', '# Memory index\n');
+  const result = store.sync();
+  assert.deepEqual(result.errors.map((e) => e.path).sort(), ['global/MEMORY.md', 'global/preference.md']);
+  assert.match(result.errors[0].error, /SYNC_CONFLICT_COPY/);
+  assert.equal(store.search().items.length, 1);
+  assert.equal(store.get(original.id).content, 'Une preference durable.');
+  store.update(original.id, 1, { content: 'Ecriture pendant le conflit.' });
+  assert.deepEqual(store.flush({ blocked: result.errors }), { mirrored: 0 });
+  assert.equal(readFileSync(join(shared, 'global/preference.md'), 'utf8'), raw);
+});
+
+test('the pro cache drops facts deleted from the shared store and follows a move into a group', async (t) => {
+  const { shared, poste } = await proFixture(t);
+  const store = await poste('a');
+  const project = store.project({ key: 'pro:outil', slug: 'outil' });
+  const kept = store.insert({ ...fact('garde'), scope: 'project' }, project.id);
+  store.insert({ ...fact('jetee'), scope: 'project' }, project.id);
+  store.flush();
+  rmSync(join(shared, 'projects/outil/jetee.md'));
+  const result = store.sync();
+  assert.equal(result.removed, 1);
+  assert.deepEqual(store.search({ projectId: project.id }).items.map((m) => m.name), ['garde']);
+  mkdirSync(join(shared, 'projects/groupe'));
+  renameSync(join(shared, 'projects/outil'), join(shared, 'projects/groupe/outil'));
+  const moved = store.sync();
+  assert.equal(moved.errors, undefined);
+  assert.equal(store.get(kept.id, project.id).source_path, 'projects/groupe/outil/garde.md');
+});
+
+test('the pro CLI names projects after the repository and writes user facts in the user folder', async (t) => {
+  const { shared, local } = await proFixture(t);
+  const db = join(local, 'cli.sqlite3');
+  const repo = join(local, 'clone-renomme');
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+  mkdirSync(repo);
+  execFileSync('git', ['init', repo], { env, stdio: 'ignore' });
+  execFileSync('git', ['-c', `safe.directory=${repo}`, '-C', repo, 'remote', 'add', 'origin', 'https://forge.example/groupe/Mon-Depot.git'], { env });
+  const run = (args, input, layout = ['--layout', 'pro', '--db', db]) => spawnSync(process.execPath, [script, ...args, '--root', shared, ...layout], {
+    encoding: 'utf8', input: input === undefined ? undefined : JSON.stringify(input),
+  });
+  let result = run(['insert', '--project', repo], { ...fact('projet'), scope: 'project' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).source_path, 'projects/mon-depot/projet.md');
+  result = run(['insert'], { ...fact('moi'), scope: 'user' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).source_path, `users/${me}/moi.md`);
+  assert.equal(run(['sync'], undefined, ['--layout', 'pro']).status, 1);
+  result = run(['backup']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(dirname(dirname(JSON.parse(result.stdout).backup)), resolve(local));
+  assert.equal(existsSync(join(shared, 'backups')), false);
+  assert.equal(existsSync(join(shared, 'memory.sqlite3')), false);
+  assert.equal(run(['insert'], { ...fact('x'), scope: 'user' }, []).status, 1);
+});
+
+test('merging a conflict copy into a changed original resumes the sync without a conflict', async (t) => {
+  const { shared, poste } = await proFixture(t);
+  const a = await poste('a');
+  const b = await poste('b');
+  const original = a.insert(fact());
+  a.flush();
+  b.sync();
+  b.update(original.id, 1, { content: 'Version B.' });
+  b.flush();
+  const path = join(shared, 'global/preference.md');
+  const mine = readFileSync(path, 'utf8');
+  // OneDrive garde la version de l'autre poste et renomme la sienne.
+  writeFileSync(path, mine.replace('Version B.', 'Version A.'));
+  markdown(shared, 'global/preference-POSTE01.md', mine);
+  assert.match(b.sync().errors[0].error, /SYNC_CONFLICT_COPY/);
+  assert.equal(b.get(original.id).content, 'Version B.');
+  writeFileSync(path, mine.replace('Version B.', 'Version A. Version B.'));
+  rmSync(join(shared, 'global/preference-POSTE01.md'));
+  assert.deepEqual(b.sync(), { inserted: 0, updated: 1, unchanged: 0 });
+  assert.deepEqual(b.flush(), { mirrored: 1 });
+  assert.equal(b.get(original.id).revision, 3);
+  assert.equal(a.sync().updated, 1);
+  assert.equal(a.get(original.id).content, 'Version A. Version B.');
+});
+
+test('a regenerated index keeps the lines of facts the sync could not read', async (t) => {
+  const { shared, poste } = await proFixture(t);
+  markdown(shared, 'global/illisible.md', '---\nname: illisible\ndescription: "chemin C:\\Utils\\, casse"\nmetadata:\n  type: project\n---\nX\n');
+  markdown(shared, 'global/MEMORY.md', '# Memory index\n\n- [Illisible](illisible.md) — accroche d\'origine\n- [Disparue](disparue.md) — plus de fichier\n');
+  const store = await poste('a');
+  const result = store.sync();
+  assert.equal(result.errors[0].path, 'global/illisible.md');
+  store.insert(fact());
+  store.flush({ blocked: result.errors });
+  const index = readFileSync(join(shared, 'global/MEMORY.md'), 'utf8');
+  assert.match(index, /preference\.md/);
+  assert.match(index, /\[Illisible\]\(illisible\.md\) — accroche d'origine/);
+  assert.doesNotMatch(index, /disparue/);
+});
+
+test('a shared store is refused in the personal layout and a group name cannot become a project', async (t) => {
+  const { shared, local } = await proFixture(t);
+  mkdirSync(join(shared, 'users'));
+  await assert.rejects(MemoryStore.open(shared), /--layout pro/);
+  assert.equal(existsSync(join(shared, 'memory.sqlite3')), false);
+  markdown(shared, 'projects/outils/outil-hub/vue.md', '---\nname: vue\ndescription: "Vue"\nmetadata:\n  type: project\n---\nX\n');
+  const repo = join(local, 'outils');
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+  mkdirSync(repo);
+  execFileSync('git', ['init', repo], { env, stdio: 'ignore' });
+  execFileSync('git', ['-c', `safe.directory=${repo}`, '-C', repo, 'remote', 'add', 'origin', 'https://forge.example/equipe/outils.git'], { env });
+  const result = spawnSync(process.execPath, [script, 'insert', '--root', shared, '--layout', 'pro', '--db', join(local, 'g.sqlite3'), '--project', repo], {
+    encoding: 'utf8', input: JSON.stringify({ ...fact('x'), scope: 'project' }),
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /PROJECT_NAME_CONFLICT: outils is a group folder/);
+  assert.equal(existsSync(join(shared, 'projects/outils/x.md')), false);
 });

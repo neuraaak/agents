@@ -11,7 +11,16 @@ import {
     unlinkSync,
     writeFileSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { homedir } from "node:os";
+import {
+    basename,
+    dirname,
+    isAbsolute,
+    join,
+    relative,
+    resolve,
+    sep,
+} from "node:path";
 import { fileURLToPath } from "node:url";
 
 const types = new Set(["user", "feedback", "project", "reference"]);
@@ -225,19 +234,44 @@ function decode(row) {
     );
 }
 
+// Nom de dossier pro : nom du depot distant, sinon du dossier racine, jamais le chemin.
+export function proProjectName({ key, path }) {
+    return slug(key.startsWith("git:") ? key.split("/").pop() : basename(path));
+}
+
 export class MemoryStore {
-    static async open(root, { readOnly = false } = {}) {
+    static async open(
+        root,
+        { readOnly = false, db, layout = "personal" } = {},
+    ) {
         if (!isAbsolute(root)) fail("An absolute store root is required");
+        if (!["personal", "pro"].includes(layout)) fail("Unknown layout");
+        if (db !== undefined && !isAbsolute(db))
+            fail("--db must be an absolute path");
+        // Une base dans un dossier synchronise (Teams/OneDrive) se corrompt entre postes.
+        if (layout === "pro" && db === undefined)
+            fail("The pro layout requires --db outside the shared store");
         const { DatabaseSync } = await sqliteRuntime();
         if (!readOnly) mkdirSync(root, { recursive: true });
         const store = new MemoryStore();
         store.root = realpathSync(root);
         store.readOnly = readOnly;
-        for (const suffix of ["", "-wal", "-shm"])
-            store.filePath(`memory.sqlite3${suffix}`);
-        store.db = new DatabaseSync(store.filePath("memory.sqlite3"), {
-            readOnly,
-        });
+        store.layout = layout;
+        store.identity = basename(homedir()).toLowerCase();
+        store.dbPath = db === undefined ? join(store.root, "memory.sqlite3") : resolve(db);
+        store.dbInRoot = store.dbPath.toLowerCase().startsWith(
+            store.root.toLowerCase() + sep,
+        );
+        if (layout === "pro" && store.dbInRoot)
+            fail("The pro layout requires --db outside the shared store");
+        // Garde-fou : un store partage ouvert en layout personnel recevrait sa base.
+        if (layout === "personal" && existsSync(join(store.root, "users")))
+            fail("A store with users/ is shared: use --layout pro --db");
+        if (store.dbInRoot)
+            for (const suffix of ["", "-wal", "-shm"])
+                store.filePath(`${relative(store.root, store.dbPath)}${suffix}`);
+        else if (!readOnly) mkdirSync(dirname(store.dbPath), { recursive: true });
+        store.db = new DatabaseSync(store.dbPath, { readOnly });
         try {
             store.db.exec("PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;");
             const version = store.db
@@ -369,12 +403,27 @@ export class MemoryStore {
         return path;
     }
 
+    // Le dossier users/<identite> du layout pro se lit comme le global, pour ce seul poste.
+    userProjectId() {
+        if (this.layout !== "pro") return "";
+        return (
+            this.db
+                .prepare("SELECT id FROM projects WHERE identity=?")
+                .get(`user:${this.identity}`)?.id ?? ""
+        );
+    }
+
+    userProject() {
+        const key = `user:${this.identity}`;
+        return this.project({ key, slug: key });
+    }
+
     get(id, projectId = "") {
         const row = this.db
             .prepare(
-                "SELECT * FROM memories WHERE id=? AND (scope='global' OR project_id=?)",
+                "SELECT * FROM memories WHERE id=? AND (scope='global' OR project_id=? OR project_id=?)",
             )
-            .get(id, projectId);
+            .get(id, projectId, this.userProjectId());
         if (!row) fail("Memory not found in the selected scope");
         const { source_markdown, source_hash, mirror_revision, ...memory } =
             row;
@@ -415,7 +464,9 @@ export class MemoryStore {
         const sourcePath =
             data.scope === "global"
                 ? `global/${data.name}.md`
-                : `projects/${project.slug}/${data.name}.md`;
+                : project.identity.startsWith("user:")
+                  ? `users/${project.identity.slice(5)}/${data.name}.md`
+                  : `projects/${project.slug}/${data.name}.md`;
         const id = origin.id ?? randomUUID();
         if (!/^[a-f0-9-]{36}$/i.test(id)) fail("Invalid memory ID");
         const revision = origin.revision ?? 1;
@@ -449,10 +500,13 @@ export class MemoryStore {
         return this.get(id, owner);
     }
 
-    update(id, revision, patch, projectId = "") {
+    update(id, revision, patch, projectId = "", origin = {}) {
         const current = this.get(id, projectId);
         if (!Number.isSafeInteger(revision) || revision < 1)
             fail("The revision read is required");
+        const next = origin.revision ?? revision + 1;
+        if (!Number.isSafeInteger(next) || next <= revision)
+            fail("Invalid memory revision");
         const allowed = [
             "summary",
             "content",
@@ -474,11 +528,12 @@ export class MemoryStore {
         validate(data);
         const result = this.db
             .prepare(
-                `UPDATE memories SET revision=revision+1,
+                `UPDATE memories SET revision=?,
       summary=?,content=?,type=?,tags=?,outdated=?,verified_at=?,commit_sha=?,updated_at=?
       WHERE id=? AND revision=?`,
             )
             .run(
+                next,
                 data.summary,
                 data.content,
                 data.type,
@@ -486,7 +541,7 @@ export class MemoryStore {
                 Number(data.outdated),
                 data.verified_at,
                 data.commit_sha,
-                now(),
+                origin.updated_at ?? now(),
                 id,
                 revision,
             );
@@ -514,8 +569,8 @@ export class MemoryStore {
         }
         const words = query.match(/[\p{L}\p{N}_]+/gu) ?? [];
         const params = [];
-        const where = ["(m.scope='global' OR m.project_id=?)"];
-        params.push(projectId);
+        const where = ["(m.scope='global' OR m.project_id=? OR m.project_id=?)"];
+        params.push(projectId, this.userProjectId());
         if (!includeOutdated) where.push("m.outdated=0");
         if (tag !== undefined) {
             where.push(
@@ -544,27 +599,75 @@ export class MemoryStore {
         };
     }
 
-    sources(errors = []) {
-        const layers = [{ path: "global", scope: "global", slug: "" }];
-        const projectsPath = this.filePath("projects");
-        if (existsSync(projectsPath)) {
-            for (const dir of readdirSync(projectsPath, {
+    projectLayers(errors) {
+        const backup = /(?:\.backup-\d{4}-\d{2}-\d{2}|-backup-\d{8}-\d{6})$/i;
+        const dirs = (path) =>
+            readdirSync(this.filePath(path), { withFileTypes: true }).filter(
+                (dir) => dir.isDirectory() && !backup.test(dir.name),
+            );
+        if (!existsSync(this.filePath("projects"))) return [];
+        if (this.layout !== "pro")
+            return dirs("projects").map((dir) => ({
+                path: `projects/${dir.name}`,
+                scope: "project",
+                slug: dir.name,
+                key: `legacy:${dir.name}`,
+            }));
+        // Pro : projects/<projet>/ ou projects/<groupe>/<projet>/, nomme d'apres le depot.
+        const found = [];
+        this.groups = new Set();
+        for (const dir of dirs("projects")) {
+            const path = `projects/${dir.name}`;
+            const entries = readdirSync(this.filePath(path), {
                 withFileTypes: true,
-            })) {
-                if (
-                    dir.isDirectory() &&
-                    !/(?:\.backup-\d{4}-\d{2}-\d{2}|-backup-\d{8}-\d{6})$/i.test(
-                        dir.name,
-                    )
-                ) {
-                    layers.push({
-                        path: `projects/${dir.name}`,
-                        scope: "project",
-                        slug: dir.name,
+            });
+            const group =
+                !entries.some((e) => e.isFile() && e.name.endsWith(".md")) &&
+                entries.some((e) => e.isDirectory());
+            if (!group) found.push({ path, slug: dir.name, leaf: dir.name });
+            else {
+                this.groups.add(dir.name);
+                for (const sub of dirs(path))
+                    found.push({
+                        path: `${path}/${sub.name}`,
+                        slug: `${dir.name}/${sub.name}`,
+                        leaf: sub.name,
                     });
-                }
             }
         }
+        const layers = [];
+        for (const layer of found) {
+            if (found.filter((other) => other.leaf === layer.leaf).length > 1) {
+                errors.push({
+                    path: layer.path,
+                    error: `PROJECT_NAME_CONFLICT: several folders are named ${layer.leaf}`,
+                });
+                continue;
+            }
+            layers.push({ ...layer, scope: "project", key: `pro:${layer.leaf}` });
+        }
+        return layers;
+    }
+
+    sources(errors = []) {
+        const layers = [
+            { path: "global", scope: "global", slug: "", key: "global" },
+        ];
+        if (this.layout === "pro") {
+            const key = `user:${this.identity}`;
+            layers.push({
+                path: `users/${this.identity}`,
+                scope: "project",
+                slug: key,
+                key,
+            });
+        }
+        try {
+            layers.push(...this.projectLayers(errors));
+        } catch (error) {
+            errors.push({ path: "projects", error: error.message });
+        }
+        this.layers = layers;
         const sources = [];
         for (const layer of layers) {
             let files;
@@ -576,6 +679,7 @@ export class MemoryStore {
                 errors.push({ path: layer.path, error: error.message });
                 continue;
             }
+            const names = new Set(files.map((file) => file.name));
             for (const file of files) {
                 if (
                     !file.isFile() ||
@@ -583,6 +687,17 @@ export class MemoryStore {
                     file.name === "MEMORY.md"
                 )
                     continue;
+                // OneDrive/Teams suffixe la copie de conflit du nom du poste (majuscules).
+                const copy = file.name.match(
+                    /^(.+)-([A-Za-z0-9]*[A-Z][A-Za-z0-9]*)\.md$/,
+                );
+                if (copy && names.has(`${copy[1]}.md`)) {
+                    errors.push({
+                        path: `${layer.path}/${copy[1]}.md`,
+                        error: `SYNC_CONFLICT_COPY: merge ${layer.path}/${file.name} into ${copy[1]}.md, then delete the copy`,
+                    });
+                    continue;
+                }
                 const sourcePath = `${layer.path}/${file.name}`;
                 try {
                     const raw = readFileSync(this.filePath(sourcePath), "utf8");
@@ -604,7 +719,33 @@ export class MemoryStore {
             let inserted = 0;
             let updated = 0;
             let unchanged = 0;
+            let removed = 0;
+            if (this.layout === "pro") {
+                // La base pro n'est qu'un cache : un fichier disparu du store commun en sort.
+                const seen = new Set(sources.map((source) => source.sourcePath));
+                for (const row of this.db
+                    .prepare(
+                        "SELECT id,source_path FROM memories WHERE revision=mirror_revision",
+                    )
+                    .all()) {
+                    if (
+                        seen.has(row.source_path) ||
+                        blockedBy(row.source_path, errors) ||
+                        existsSync(this.filePath(row.source_path))
+                    )
+                        continue;
+                    this.db.prepare("DELETE FROM memories WHERE id=?").run(row.id);
+                    removed++;
+                }
+                for (const layer of this.layers)
+                    if (layer.scope === "project")
+                        this.db
+                            .prepare("UPDATE projects SET slug=? WHERE identity=?")
+                            .run(layer.slug, layer.key);
+            }
             for (const source of sources) {
+                // Copie de conflit a fusionner : l'original sera relu une fois la copie supprimee.
+                if (blockedBy(source.sourcePath, errors)) continue;
                 this.db.exec("SAVEPOINT memory_sync");
                 try {
                     const { data, raw, sourcePath } = source;
@@ -625,10 +766,11 @@ export class MemoryStore {
                         source.scope === "global"
                             ? ""
                             : this.project({
-                                  key: `legacy:${source.slug}`,
+                                  key: source.key,
                                   slug: source.slug,
                               }).id;
                     let memory;
+                    let remote = false;
                     if (existing) {
                         if (existing.revision !== existing.mirror_revision)
                             fail(`MIRROR_CONFLICT: ${sourcePath}`);
@@ -639,12 +781,16 @@ export class MemoryStore {
                             fail(`Memory ID mismatch: ${sourcePath}`);
                         if (
                             data.markdown_id &&
-                            data.markdown_revision !== existing.mirror_revision
+                            data.markdown_revision < existing.mirror_revision
                         ) {
                             fail(
                                 `MIRROR_CONFLICT: stale Markdown revision in ${sourcePath}`,
                             );
                         }
+                        // Revision plus recente : ecrite par un autre poste, reprise telle quelle.
+                        remote =
+                            Boolean(data.markdown_id) &&
+                            data.markdown_revision > existing.mirror_revision;
                         const {
                             name,
                             markdown_id,
@@ -658,6 +804,13 @@ export class MemoryStore {
                             existing.revision,
                             patch,
                             projectId,
+                            remote
+                                ? {
+                                      revision: markdown_revision,
+                                      updated_at:
+                                          markdown_updated_at ?? undefined,
+                                  }
+                                : {},
                         );
                         updated++;
                     } else {
@@ -682,6 +835,8 @@ export class MemoryStore {
                         );
                         inserted++;
                     }
+                    if (memory.source_path !== sourcePath)
+                        fail(`Memory path mismatch: ${sourcePath}`);
                     this.db
                         .prepare(
                             `UPDATE memories SET source_hash=?,source_markdown=?,
@@ -690,7 +845,7 @@ export class MemoryStore {
                         .run(
                             hash(raw),
                             raw,
-                            existing || !data.markdown_id ? 1 : 0,
+                            (existing && !remote) || !data.markdown_id ? 1 : 0,
                             memory.id,
                         );
                     this.db.exec("RELEASE memory_sync");
@@ -709,6 +864,7 @@ export class MemoryStore {
                 inserted,
                 updated,
                 unchanged,
+                ...(removed ? { removed } : {}),
                 ...(errors.length ? { errors } : {}),
             };
         });
@@ -793,14 +949,30 @@ export class MemoryStore {
                     )
                     .all()
                     .filter((row) => dirname(row.source_path) === layer);
+                // Une fiche ecartee par le sync garde sa ligne : d'autres agents ne lisent que l'index.
+                const indexPath = this.filePath(`${layer}/MEMORY.md`);
+                const listed = new Set(rows.map((row) => basename(row.source_path)));
+                const kept = existsSync(indexPath)
+                    ? readFileSync(indexPath, "utf8")
+                          .split(/\r?\n/)
+                          .filter((line) => {
+                              const file = line.match(/^- \[[^\]]*\]\(([^)/]+\.md)\)/)?.[1];
+                              return (
+                                  file !== undefined &&
+                                  !listed.has(file) &&
+                                  blocked.some((issue) => issue.path === `${layer}/${file}`)
+                              );
+                          })
+                    : [];
                 const index =
                     "# Memory index\n\n" +
-                    rows
-                        .map(
+                    [
+                        ...rows.map(
                             (row) =>
                                 `- [${row.name}](${basename(row.source_path)}) — ${row.summary.replace(/[\r\n]+/g, " ")}`,
-                        )
-                        .join("\n") +
+                        ),
+                        ...kept,
+                    ].join("\n") +
                     "\n";
                 this.atomicWrite(`${layer}/MEMORY.md`, index);
                 } catch (error) {
@@ -816,8 +988,9 @@ export class MemoryStore {
     }
 
     async backup() {
-        const directory = join(this.root, "backups");
-        this.filePath("backups");
+        // A cote de la base : jamais de copie SQLite dans un store synchronise hors du sien.
+        const directory = join(dirname(this.dbPath), "backups");
+        if (this.dbInRoot) this.filePath(relative(this.root, directory));
         mkdirSync(directory, { recursive: true });
         const path = join(
             directory,
@@ -836,6 +1009,7 @@ async function main() {
             "node scripts/memory.mjs <status|sync|search|get|insert|update|backup> --root ABSOLUTE_PATH\n" +
                 "  [--project ABSOLUTE_PATH] [--read-only] [--query TEXT] [--limit N] [--offset N]\n" +
                 "  [--tag TAG] [--include-outdated] [--id ID] [--revision N] [--input JSON_FILE|-]\n" +
+                "  [--db ABSOLUTE_PATH] [--layout personal|pro]\n" +
                 "Writes read JSON from --input (stdin by default); output is JSON.",
         );
         return;
@@ -852,6 +1026,8 @@ async function main() {
         "id",
         "revision",
         "input",
+        "db",
+        "layout",
     ]);
     for (let i = 0; i < args.length; i++) {
         const key = args[i].slice(2);
@@ -899,8 +1075,9 @@ async function main() {
             JSON.stringify({
                 backend: "sqlite",
                 root: options.root,
+                layout: options.layout ?? "personal",
                 database_exists: existsSync(
-                    join(options.root, "memory.sqlite3"),
+                    options.db ?? join(options.root, "memory.sqlite3"),
                 ),
             }),
         );
@@ -908,6 +1085,8 @@ async function main() {
     }
     const store = await MemoryStore.open(options.root, {
         readOnly: Boolean(options["read-only"]) || ["search", "get"].includes(command),
+        db: options.db,
+        layout: options.layout,
     });
     try {
         let synced;
@@ -917,8 +1096,20 @@ async function main() {
         if (options.project) {
             if (!isAbsolute(options.project))
                 fail("--project must be an absolute path");
+            let identity = projectIdentity(options.project);
+            if (store.layout === "pro") {
+                const key = `pro:${proProjectName(identity)}`;
+                if (store.groups?.has(key.slice(4)))
+                    fail(`PROJECT_NAME_CONFLICT: ${key.slice(4)} is a group folder`);
+                identity = {
+                    key,
+                    slug:
+                        store.layers?.find((layer) => layer.key === key)?.slug ??
+                        key.slice(4),
+                };
+            }
             projectId =
-                store.project(projectIdentity(options.project), ["sync", "insert", "update"].includes(command))
+                store.project(identity, ["sync", "insert", "update"].includes(command))
                     ?.id ?? "__unknown__";
         }
         let result;
@@ -947,6 +1138,12 @@ async function main() {
                 ),
             );
             result = store.transaction(() => {
+                if (command === "insert" && input.scope === "user") {
+                    if (store.layout !== "pro")
+                        fail("The user scope requires the pro layout");
+                    input.scope = "project";
+                    projectId = store.userProject().id;
+                }
                 const memory = command === "insert"
                     ? store.insert(input, projectId)
                     : store.update(

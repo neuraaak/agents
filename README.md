@@ -141,9 +141,35 @@ YAML block tag lists. Descriptions such as `[WIP] chantier` stay plain text.
 Unsupported complex YAML is reported for the affected file rather than
 interpreted loosely or allowed to block unrelated facts.
 
-Backups use SQLite's backup API and stay under `<root>/backups/`. Stores and
-backups are local data; do not commit them or copy a live database file without
-its transaction state. The personal store is already gitignored.
+Backups use SQLite's backup API and stay in a `backups/` folder next to the
+database (`<root>/backups/` by default). Stores and backups are local data; do
+not commit them or copy a live database file without its transaction state.
+The personal store is already gitignored.
+
+### Shared professional store
+
+A store synchronized between workstations (Teams/OneDrive) keeps Markdown as
+the only shared data, and each workstation keeps its own SQLite cache:
+
+    node scripts/memory.mjs sync --root /shared/memory --layout pro --db /local/pro.sqlite3 --project /absolute/project
+
+- `--db` places the database outside the store; `--layout pro` requires it and
+  refuses a path inside the shared root. Backups follow the database.
+- Layers: `global/`, `users/<identity>/` (last segment of the home folder,
+  lowercased; other users' folders are never read), `projects/<project>/` and
+  `projects/<group>/<project>/`. A project folder is named after the remote
+  repository, otherwise the root folder, never the clone path. Two folders with
+  the same project name are reported as `PROJECT_NAME_CONFLICT`.
+- Insert `"scope": "user"` writes to `users/<identity>/`; search and get read
+  that folder with the global layer.
+- A newer revision written by another workstation is imported as is; only a
+  change on both sides is a conflict. A clean fact whose file disappeared from
+  the store leaves the cache (`removed` in the sync result).
+- A OneDrive conflict copy (`<fact>-<WORKSTATION>.md`, `MEMORY-<WORKSTATION>.md`)
+  is reported as `SYNC_CONFLICT_COPY` and blocks writes to its original until
+  the copy is merged and deleted.
+- Search and get read the local cache: sync at session start to see
+  colleagues' changes.
 
 ## Add a rule
 
