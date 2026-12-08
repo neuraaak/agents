@@ -106,21 +106,40 @@ maximum 100), `--offset` and `next_offset` for pagination. `--tag` filters tags;
 `get` reads the full entry. There is no storage quota or automatic semantic
 rewriting of facts.
 
+Search matches word prefixes and combines the terms with AND. Search and get
+open the database read-only: they do not register or rename projects. A missing
+remote does not discard the identity already attached to the local path.
+
 `sync` imports active `global/` and `projects/` facts, ignoring backup folders.
-It preserves the original Markdown, source path, code, tables and wiki links;
-it does not split facts or infer historical verification dates. Repeated syncs
-are idempotent. Existing project slugs attach to a normalized Git remote when
+It preserves the Markdown body, source path, code, tables and wiki links;
+legacy headers gain IDs and revisions on the first CLI sync, allowing identity
+to survive a database rebuild. It does not split facts or infer historical
+verification dates. Repeated syncs are idempotent. Existing project slugs
+attach to a normalized Git remote when
 the project is opened, falling back to its path when no remote is available.
 Old folders are not guessed or merged automatically.
 
 SQLite writes refresh affected Markdown facts and indexes for fallback use.
 Without Node, edit those same files and indexes, preserving any IDs and
 revision metadata. Run sync when Node returns. A divergence between SQL and
-Markdown raises `MIRROR_CONFLICT` instead of overwriting either side. Avoid
+Markdown reports `MIRROR_CONFLICT` instead of overwriting either side. Avoid
 editing Markdown concurrently with tool writes. If SQL commits but a mirror
 refresh fails, the CLI reports `SQLITE_COMMITTED_MIRROR_PENDING`; inspect the
 files and rerun sync after resolving the cause. Never reset a database to
 silence such an error.
+
+Malformed or conflicting facts are skipped individually and listed by path in
+the JSON `errors` returned by sync. Unrelated inserts/updates can proceed and
+include those diagnostics in `warnings`; a write targeting a skipped fact is
+rejected. Failed exports are also isolated; `mirror_pending: true` means the
+written fact is saved in SQLite but its Markdown fact or index needs a retry.
+Database corruption and other fatal SQLite errors still stop the operation.
+Inspect diagnostics even when the command exits successfully.
+
+Frontmatter supports plain or quoted scalar metadata, inline tag lists and
+YAML block tag lists. Descriptions such as `[WIP] chantier` stay plain text.
+Unsupported complex YAML is reported for the affected file rather than
+interpreted loosely or allowed to block unrelated facts.
 
 Backups use SQLite's backup API and stay under `<root>/backups/`. Stores and
 backups are local data; do not commit them or copy a live database file without

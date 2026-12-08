@@ -29,9 +29,9 @@ Before processing the user's first task:
 2. Try `node <tool> status --root <root>`. If Node and SQLite/FTS5 are available,
    use `<root>/memory.sqlite3` as the default backend.
 3. For a writable SQLite store, run `sync --root <root> --project <project-root>`
-   to import Markdown and changes made during fallback use. This preserves
-   source text and does not rewrite unchanged files. Never sync a read-only
-   store, including the personal layer at work.
+   to import Markdown and changes made during fallback use. Markdown bodies
+   are preserved; legacy headers gain IDs. Already synchronized files stay
+   unchanged. Never sync a read-only store, including the personal layer at work.
 4. Search the global and current project scope for the task with
    `search --root <root> --project <project-root> --query <terms>`.
    Results contain IDs, revisions and short excerpts. Use `get --id <id>` with
@@ -51,8 +51,10 @@ Before processing the user's first task:
   another dependency merely to access memory without user authorization.
 
 Corruption, denied writes and synchronization conflicts are not empty memory.
-Report them; do not reset the database or overwrite either side. Markdown can
-still be read, with its possible staleness stated.
+Report them; do not reset the database or overwrite either side. Inspect the
+tool's per-file errors and warnings: unaffected facts can still be maintained,
+but do not write to a fact whose synchronization failed. Database corruption
+remains fatal. Markdown can still be read, with its possible staleness stated.
 
 ### What one entry means
 

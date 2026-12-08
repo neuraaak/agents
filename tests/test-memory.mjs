@@ -132,8 +132,8 @@ test('a divergence between SQLite and Markdown never overwrites either side', as
   const path = join(root, 'global/preference.md');
   const raw = readFileSync(path, 'utf8').replace('Une preference durable.', 'Modification Markdown');
   writeFileSync(path, raw);
-  assert.throws(() => store.sync(), /MIRROR_CONFLICT/);
-  assert.throws(() => store.flush(), /MIRROR_CONFLICT/);
+  assert.match(store.sync().errors[0].error, /MIRROR_CONFLICT/);
+  assert.match(store.flush().errors[0].error, /MIRROR_CONFLICT/);
   assert.equal(readFileSync(path, 'utf8'), raw);
   assert.equal(store.get(original.id).content, 'Modification SQL');
 });
@@ -153,7 +153,7 @@ test('fallback revisions advance on sync and restoring a stale mirror is rejecte
   store.flush();
   assert.equal(store.get(original.id).revision, 3);
   writeFileSync(path, first);
-  assert.throws(() => store.sync(), /stale Markdown revision/);
+  assert.match(store.sync().errors[0].error, /stale Markdown revision/);
   assert.equal(store.get(original.id).content, 'Deuxieme precision.');
 });
 
@@ -161,7 +161,7 @@ test('an interrupted mirror refresh is recoverable without rewriting the SQL fac
   const { root, store } = await fixture(t);
   const original = store.insert(fact());
   mkdirSync(join(root, 'global/MEMORY.md'), { recursive: true });
-  assert.throws(() => store.flush());
+  assert.equal(store.flush().errors[0].path, 'global/MEMORY.md');
   assert.equal(store.get(original.id).revision, 1);
   rmSync(join(root, 'global/MEMORY.md'), { recursive: true });
   store.sync();
@@ -282,4 +282,149 @@ test('write validation rejects path escapes and unknown fields before changing t
   const result = spawnSync(process.execPath, [script, 'search', '--root', 'relative-store'], { encoding: 'utf8', cwd: root });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /absolute path/);
+});
+
+test('frontmatter accepts bracketed descriptions and YAML block or inline tags', async (t) => {
+  const { root, store } = await fixture(t);
+  markdown(root, 'global/chantier.md', '---\ndescription: [WIP] chantier\nmetadata:\n  type: feedback\ntags:\n  - agent\n  - \'user\'\n---\nContenu conserve.');
+  markdown(root, 'global/inline.md', '---\ndescription: Texte\nmetadata:\n  type: feedback\ntags: [agent, "two, words", \'user\']\n---\nAutre contenu.');
+  assert.equal(store.sync().inserted, 2);
+  assert.deepEqual(store.search({ query: 'chantier', tag: 'agent' }).items[0].tags, ['agent', 'user']);
+  assert.deepEqual(store.search({ query: 'inline' }).items[0].tags, ['agent', 'two, words', 'user']);
+  assert.equal(store.search({ query: 'chantier' }).items[0].summary, '[WIP] chantier');
+});
+
+test('bad files are reported without rolling back valid files or blocking unrelated CLI writes', async (t) => {
+  const { root, store } = await fixture(t);
+  const bad = markdown(root, 'global/broken.md', 'Un frontmatter absent.');
+  markdown(root, 'global/valid.md', legacy('Un enseignement valable.'));
+  const synced = store.sync();
+  assert.equal(synced.inserted, 1);
+  assert.equal(synced.errors[0].path, 'global/broken.md');
+  const run = (args, input) => spawnSync(process.execPath, [script, ...args, '--root', root], {
+    encoding: 'utf8', input: JSON.stringify(input),
+  });
+  const inserted = run(['insert'], fact('unrelated'));
+  assert.equal(inserted.status, 0, inserted.stderr);
+  const memory = JSON.parse(inserted.stdout);
+  assert.equal(memory.warnings[0].path, 'global/broken.md');
+  const updated = run(['update', '--id', memory.id, '--revision', '1'], { content: 'Precision acceptee.' });
+  assert.equal(updated.status, 0, updated.stderr);
+  assert.equal(JSON.parse(updated.stdout).revision, 2);
+  assert.equal(readFileSync(bad, 'utf8'), 'Un frontmatter absent.');
+  assert.equal(store.search({ query: 'valable' }).items.length, 1);
+});
+
+test('a malformed or conflicting target is protected while unrelated pending mirrors are exported', async (t) => {
+  const { root, store } = await fixture(t);
+  const memory = store.insert(fact());
+  store.flush();
+  const path = join(root, 'global/preference.md');
+  writeFileSync(path, 'Malformed target');
+  const args = [script, 'update', '--root', root, '--id', memory.id, '--revision', '1'];
+  let result = spawnSync(process.execPath, args, { encoding: 'utf8', input: JSON.stringify({ content: 'Interdit' }) });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /SYNC_BLOCKED/);
+  assert.equal(store.get(memory.id).revision, 1);
+  assert.equal(readFileSync(path, 'utf8'), 'Malformed target');
+  writeFileSync(path, store.render(store.db.prepare('SELECT * FROM memories WHERE id=?').get(memory.id)));
+  store.update(memory.id, 1, { content: 'SQL revision' });
+  writeFileSync(path, readFileSync(path, 'utf8').replace('Une preference durable.', 'Concurrent Markdown revision'));
+  const unrelated = store.insert(fact('autre'));
+  const flushed = store.flush();
+  assert.equal(flushed.mirrored, 1);
+  assert.equal(flushed.errors[0].path, 'global/preference.md');
+  assert.match(readFileSync(join(root, unrelated.source_path), 'utf8'), new RegExp(unrelated.id));
+  const insertion = spawnSync(process.execPath, [script, 'insert', '--root', root],
+    { encoding: 'utf8', input: JSON.stringify(fact('cli-unrelated')) });
+  assert.equal(insertion.status, 0, insertion.stderr);
+  assert.equal(JSON.parse(insertion.stdout).warnings[0].path, 'global/preference.md');
+  result = spawnSync(process.execPath, [script, 'update', '--root', root, '--id', memory.id, '--revision', '2'],
+    { encoding: 'utf8', input: JSON.stringify({ content: 'Interdit' }) });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /SYNC_BLOCKED/);
+  assert.equal(store.get(memory.id).content, 'SQL revision');
+  assert.match(readFileSync(path, 'utf8'), /Concurrent Markdown revision/);
+});
+
+test('backup-named projects are imported while only dated backup directories are skipped', async (t) => {
+  const { root, store } = await fixture(t);
+  markdown(root, 'projects/c-dev-backup-tool/first.md', legacy('Premiere version.'));
+  markdown(root, 'projects/c-dev-backup-tool.backup-2026-12-01/ignored.md', 'invalid');
+  markdown(root, 'projects/c-dev-other-backup-20261119-142514/ignored.md', 'invalid');
+  assert.deepEqual(store.sync(), { inserted: 1, updated: 0, unchanged: 0 });
+  store.flush();
+  const path = join(root, 'projects/c-dev-backup-tool/first.md');
+  writeFileSync(path, readFileSync(path, 'utf8').replace('Premiere version.', 'Modifiee sans Node.'));
+  assert.equal(store.sync().updated, 1);
+  const project = store.project({ key: 'legacy:c-dev-backup-tool', slug: 'c-dev-backup-tool' }, false);
+  assert.equal(store.search({ projectId: project.id, query: 'Modifiee' }).items.length, 1);
+});
+
+test('prefix searches find plurals while preserving tag, scope and outdated filters', async (t) => {
+  const { store } = await fixture(t);
+  const memory = store.insert({ ...fact('plural', 'Preferences utiles.'), summary: 'Choix du user' });
+  assert.equal(store.search({ query: 'preference', tag: 'agent' }).items[0].id, memory.id);
+  assert.equal(store.search({ query: 'preference absente' }).items.length, 0);
+  store.update(memory.id, 1, { outdated: true });
+  assert.equal(store.search({ query: 'preference' }).items.length, 0);
+});
+
+test('search and get never register projects or rewrite an existing project identity', async (t) => {
+  const { root, store } = await fixture(t);
+  const projectPath = join(root, 'project');
+  mkdirSync(projectPath);
+  const identity = projectIdentity(projectPath);
+  const memory = store.insert(fact());
+  const before = store.db.prepare('SELECT * FROM projects').all();
+  for (const command of [['search'], ['get', '--id', memory.id]]) {
+    const result = spawnSync(process.execPath, [script, ...command, '--root', root, '--project', projectPath], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(store.db.prepare('SELECT * FROM projects').all(), before);
+  }
+  const project = store.project({ key: 'git:github.com/owner/project', slug: identity.slug });
+  const scoped = store.insert({ ...fact('scoped'), scope: 'project' }, project.id);
+  const result = spawnSync(process.execPath, [script, 'get', '--root', root, '--project', projectPath, '--id', scoped.id], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(store.project(identity, false).identity, 'git:github.com/owner/project');
+});
+
+test('first CLI import writes the ID needed to rebuild legacy entries without changing their body', async (t) => {
+  const { root, store } = await fixture(t);
+  const raw = legacy('Corps conserve.');
+  const path = markdown(root, 'global/legacy.md', raw);
+  const result = spawnSync(process.execPath, [script, 'sync', '--root', root], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const parsed = parseMarkdown(readFileSync(path, 'utf8'), 'legacy');
+  const memory = store.search({ query: 'legacy' }).items[0];
+  assert.equal(parsed.markdown_id, memory.id);
+  assert.equal(parsed.markdown_revision, 1);
+  assert.equal(parsed.content, parseMarkdown(raw, 'legacy').content);
+});
+
+test('a duplicate imported ID rolls back only its fact and leaves no project stub', async (t) => {
+  const { root, store } = await fixture(t);
+  const memory = store.insert(fact());
+  store.flush();
+  markdown(root, 'projects/duplicate/fact.md', legacy('Doublon.').replace('metadata:', `id: "${memory.id}"\r\nmetadata:`));
+  markdown(root, 'global/valid.md', legacy('Valide.'));
+  const result = store.sync();
+  assert.equal(result.inserted, 1);
+  assert.equal(result.errors[0].path, 'projects/duplicate/fact.md');
+  assert.equal(store.project({ key: 'legacy:duplicate', slug: 'duplicate' }, false), undefined);
+  assert.equal(store.search().items.length, 2);
+});
+
+test('a corrupt database is fatal and is never reset as a per-file synchronization error', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'agents-memory-corrupt-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const database = join(root, 'memory.sqlite3');
+  writeFileSync(database, 'Not a SQLite database');
+  const path = markdown(root, 'global/valid.md', legacy('Valide.'));
+  const before = readFileSync(path, 'utf8');
+  const result = spawnSync(process.execPath, [script, 'sync', '--root', root], { encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /not a database/i);
+  assert.equal(readFileSync(database, 'utf8'), 'Not a SQLite database');
+  assert.equal(readFileSync(path, 'utf8'), before);
 });
