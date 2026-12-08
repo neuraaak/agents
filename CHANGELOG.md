@@ -6,6 +6,20 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 ## [Unreleased]
 
+### Ajouté
+
+- Mémoire SQLite locale avec recherche textuelle, portées globale/projet,
+  identifiants stables, mises à jour par révision et statut `outdated`.
+- Outil JavaScript sans dépendance externe pour importer les fiches sans
+  perte, maintenir leur miroir Markdown et sauvegarder la base.
+- Repli vers le Markdown sans Node compatible, puis lecture de la mémoire
+  native du harness en dernier recours.
+
+### Modifié
+
+- Limites appliquées aux résultats consultés plutôt qu'au volume stocké.
+- Tests de la mémoire exécutés dans la CI avec Node 24.
+
 ## [1.1.0] - 2026-12-08
 
 ### Ajouté

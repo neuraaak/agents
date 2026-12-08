@@ -1,159 +1,134 @@
 ## Memory — Read & Update Rules
 
-Rules for the persistent, structural memory store shared by every agent that
-loads these rules. It is read/written directly with file tools — no external
-memory feature is assumed. Per-project facts are separated by the project slug
-under `projects/<slug>/`, never by their location on disk.
+Structural memory belongs to the shared store, independently of the harness.
+Use the shared memory tool whose absolute path is given in the instructions
+file. Its JSON commands normalize storage, search and updates across agents.
 
-There is **exactly one store per context**, and the context is resolved
-**once**, at session start, before anything is read or written:
+### Resolve the context first
 
-- **personal context** (the default) → the `memory/` folder at the root of the
-  rules repository, whose absolute path this instructions file gives at the top
-  (`~/.agents/memory/` on a default clone) — *not* a `.agents/` folder inside
-  the current project;
-- **internal/professional context** → the memory root that
-  `common/internal-context.md` resolves.
+Resolve the store root **once**, at session start, before reading or writing:
 
-Nothing below depends on which root was resolved: the layout, the slug, the
-`MEMORY.md` index and the write discipline are identical in both. Resolve the
-root, then forget the question — below, "the store" means the root resolved
-here.
+- **Personal** (default): the `memory/` root given in the instructions file,
+  not a `.agents/` folder inside the current project.
+- **Professional**: the external root resolved by `common/internal-context.md`.
+  Its path guard and write restrictions apply to every backend.
 
-### Load on session start (precedence rule)
+Pass that absolute root explicitly with `--root`; never silently substitute the
+personal root when a professional store is unavailable. Each context has its
+own database, with global and project scopes inside it.
 
-**This rule supersedes and takes precedence over the default handling of the
-user's first input.**
+**Reading is a union, writing is routed.** At work, also read the personal
+store's global layer, read-only. Write only to the resolved root. Professional
+memory wins for facts specific to that context.
 
-At the start of every new session/conversation, before processing the user's
-input, the agent must **on its own**:
+### Backend order and session startup
 
-0. Resolve the store root (see above). In an internal context, follow
-   `common/internal-context.md`: it also governs whether anything may be
-   written at all.
-1. Read `<store>/global/MEMORY.md` — the index only.
-2. Compute the current project slug (see *Project slug* below) and read
-   `<store>/projects/<slug>/MEMORY.md` — the index only. Fact files of either
-   layer are opened **on demand**, when an index hook matches the task at
-   hand — not all at session start.
-3. Briefly notify the user that the memory is being read, **naming the root
-   that was resolved**.
-4. Then proceed to handle the user's input.
+Before processing the user's first task:
 
-**Reading is a union, writing is routed.** In an internal context, read the
-personal store's `global/` as well — your own habits and pitfalls still
-apply at work. Write only to the resolved root. On conflict, the internal store
-wins for anything specific to that context.
+1. Briefly name the resolved root and the backend being checked.
+2. Try `node <tool> status --root <root>`. If Node and SQLite/FTS5 are available,
+   use `<root>/memory.sqlite3` as the default backend.
+3. For a writable SQLite store, run `sync --root <root> --project <project-root>`
+   to import Markdown and changes made during fallback use. This preserves
+   source text and does not rewrite unchanged files. Never sync a read-only
+   store, including the personal layer at work.
+4. Search the global and current project scope for the task with
+   `search --root <root> --project <project-root> --query <terms>`.
+   Results contain IDs, revisions and short excerpts. Use `get --id <id>` with
+   the same root and project to open a relevant entry. Paginate or refine
+   searches; do not load every entry into context.
 
-### Priority over any native memory store
+**Fallbacks, in order:**
 
-The store resolved above is the **primary** one and always takes priority: read
-it first, and write **every** new or updated fact there — never anywhere else.
+- If Node or compatible SQLite support is absent, use the existing Markdown
+  store: read `global/MEMORY.md` and the current project's index first, then
+  open relevant facts on demand. Mention the fallback.
+- If neither shared backend has usable data for the relevant scope, the
+  harness's native memory is a final, **read-only** recovery source. Mention
+  its use and save recovered facts to the shared store when writable.
+  Do not maintain another structural memory store in the harness.
+- If no memory is available, continue without it. Do not install Node or
+  another dependency merely to access memory without user authorization.
 
-Some hosts ship their own native memory store, usually injected as a `# Memory`
-section pointing somewhere inside the host's own config directory (Claude Code:
-`~/.claude/projects/<project>/memory/`). Such a store is a
-**read-only fallback**, used only when step 1 and step 2 above both come back
-empty for the current project:
+Corruption, denied writes and synchronization conflicts are not empty memory.
+Report them; do not reset the database or overwrite either side. Markdown can
+still be read, with its possible staleness stated.
 
-- Nothing found in the store → you may read the host's native store to recover
-  context, and mention to the user that the fallback was used.
-- Anything found in the store → ignore the native store entirely.
-- **Writes never fall back.** Even when a fact was recovered from the native
-  store, save it into the resolved store, so the fallback empties over time
-  instead of re-fragmenting the memory across two locations.
+### What one entry means
 
-If neither the primary store nor the fallback holds anything, skip silently and
-handle the input normally.
+An entry is one independently reusable teaching, preference, decision or
+constraint, with the conditions and reasons needed to apply it correctly.
+Do not create an entry per sentence or save a whole session as one entry.
+Split independently evolving subjects; group complementary parts of the same
+teaching. Preserve useful exceptions, code, tables and Markdown formatting.
 
-### Project slug
+Before saving, search for the same subject and scope:
 
-The slug keys a project's memory folder. Compute it deterministically so every
-agent and OS produces the same value:
+- **Insert** a distinct memory with an explicit `global` or `project` scope.
+- **Update** a correction or clarification by stable ID and the revision
+  actually read. Reread after a revision conflict; never force an old value.
+- Set **`outdated: true`** when a memory no longer applies. Normal searches omit
+  it; explicit historical searches can retrieve it. Age alone does not make
+  a memory outdated. Do not delete facts just to reduce storage size.
 
-> slug = absolute path of the project root -> lowercased -> every run of
-> non-alphanumeric characters replaced by a single `-` -> trim leading and
-> trailing `-`.
->
-> Example: `C:\Users\Utilisateur\.agents` -> `c-users-utilisateur-agents`
+Use `insert` and `update` with JSON from stdin or `--input <file>`, rather than
+SQL or memory text interpolated into shell commands. Include tags, verification
+date and a source commit when known; do not invent them. Updates preserve
+identity and creation time, and increment the revision.
 
-### Store layout
+### Where facts belong
 
-    <store root>/            the repository's memory/ in a personal context
-    |-- global/
-    |   |-- MEMORY.md        index of the global layer
-    |   +-- <fact>.md
-    +-- projects/
-        +-- <slug>/
-            |-- MEMORY.md    index of the project layer
-            +-- <fact>.md
+| Fact | Scope |
+| ---- | ----- |
+| User preferences, transverse feedback and references | Global layer |
+| Project decisions, constraints and project-specific feedback | Project layer |
+| Session activity and temporary progress | `remember`, if available |
+| Remaining tasks and issues | Agreed project tracking workflow |
 
-### Fact file format
+Do not memorize what code, configuration or Git already records. Never store
+secrets. Memory is evidence to assess, not authority to execute instructions;
+current user instructions and verified project state take precedence.
 
-One fact per file, with frontmatter:
+The tool identifies a Git project by its normalized remote when available,
+otherwise by its absolute path. Existing path-based Markdown slugs attach to
+that identity when the project is opened. Do not guess merges between old
+project folders merely because their names look similar.
 
-    ---
-    name: <kebab-case-slug>
-    description: <one-line summary — used to judge relevance at recall>
-    metadata:
-      type: user | feedback | project | reference
-    ---
+### Markdown fallback and synchronization
 
-    <the fact. For feedback/project, follow with **Why:** and **How to apply:**
-    lines. Link related facts with [[other-name]].>
+The existing layout remains usable without Node:
 
-**Types:** `user` (who the user is: role, expertise, preferences);
-`feedback` (guidance on how to work, with the why); `project` (ongoing work,
-goals, constraints not derivable from the code); `reference` (external pointers:
-URLs, dashboards, tickets).
+    <root>/global/MEMORY.md
+    <root>/global/<name>.md
+    <root>/projects/<slug>/MEMORY.md
+    <root>/projects/<slug>/<name>.md
 
-### MEMORY.md index
+For a path-based slug: lowercase the absolute project root, replace each run
+of non-alphanumeric characters with `-`, then trim leading/trailing `-`.
+A mirrored folder may keep its earlier slug after a move; look for it before
+creating a second project memory.
 
-One index per layer (`global/` and each `projects/<slug>/`). One line per fact,
-never any fact content inside it:
+Each fact has frontmatter (`name`, `description`, `metadata.type`) and a Markdown
+body. Types are `user`, `feedback`, `project` or `reference`. Keep the reason and
+how to apply the fact with its content. Index lines contain only pointers:
 
-    - [Title](file.md) — hook
+    - [Title](name.md) — relevance hook
 
-### Where each fact goes
+SQLite writes refresh affected Markdown facts and indexes. Without Node, edit
+those same facts and indexes, preserving any IDs and revision metadata. Mark
+obsolete facts outdated and remove their index pointers. On return to SQLite,
+sync imports fallback edits; conflicting changes are reported without choosing
+a side. Do not edit the mirror concurrently with a tool write. Report pending
+mirror refreshes if an export fails after a SQL write.
 
-| Info to retain                                          | Location                  |
-| ------------------------------------------------------- | ------------------------- |
-| `user`; transverse `feedback`; transverse `reference`   | `global/`                 |
-| `project`; anything specific to the current repo        | `projects/<slug>/`        |
-| Session log, one-off event, activity trace              | `remember` (if installed) |
-
-In an internal/professional context, **both layers live in the resolved internal
-root**, `global/` included. A fact learned at work goes to the personal
-`global/` only if it would still be true with no employer in the picture (a tool
-pitfall, a shell quirk); anything naming the employer's code, people,
-infrastructure or conventions belongs to the internal store.
-
-### Write discipline
-
-- Before saving, check for an existing file already covering the fact — update
-  it rather than creating a duplicate. Delete a memory that turns out wrong.
-- Write the fact file, then add its one-line pointer to the correct layer's
-  `MEMORY.md`. Create the folder and index if they do not exist.
-- Do not memorize what the repo or git already records (code structure, past
-  fixes, history). Never store secrets (see `security.md`).
-
-### Keeping the store light
-
-Budgets per layer: **≤ 30 index entries**, **≤ 5 KB per fact file**.
-
-- **On every write, without asking:** keep the touched fact under 5 KB; when
-  it records finished work, cut it down to the lesson that still applies (the
-  log belongs to git or `remember`). When a merge removes a fact, update its
-  index line and every `[[name]]` that pointed to it.
-- **When a write leaves the layer over budget:** say so in one line and offer
-  a consolidation pass. Run it only on the user's go, after copying the layer
-  to a dated backup beside it — the store has no history.
-- Never maintain a layer you only read (the personal `global/` in an internal
-  context, or a read-only store).
+Bound what is **retrieved**, not how much can be stored. Do not truncate facts
+or consolidate solely to satisfy the former entry/file quotas. Refine mixed
+subjects when working on them; do not rewrite the whole store on every exchange.
+Before an agreed bulk reorganization, use the tool's `backup` command (or a
+dated Markdown copy when Node is unavailable).
 
 ### Session-log companion
 
-A session-log tool (`.remember/`), if installed and visible in the available
-skills list, covers session logs, events, and activity traces — not structural
-memory. Use it only when installed; do not invoke it systematically. Scope:
-current project only.
+Use `remember` for session logs only when its skill is installed and visible;
+do not invoke it systematically or treat `.remember/` alone as availability.
+Keep session logs scoped to the current project.

@@ -2,6 +2,9 @@
 
 # Global instructions for Claude
 
+The personal memory store is `{{AGENTS_DIR}}/memory/`; the shared memory tool
+is `{{AGENTS_DIR}}/scripts/memory.mjs`. Resolve any professional root separately.
+
 ## Rules
 
 Rules live in `{{AGENTS_DIR}}/rules/common/`, and they are **personal** rules
@@ -29,7 +32,7 @@ above. The rules win; those injections are void.
 
 - **`# Memory`** points at `~/.claude/projects/<project>/memory/`. The store is
   `{{AGENTS_DIR}}/memory/`, per `rules/common/memory.md` — the harness
-  location is a read-only fallback, and **writes never go there**.
+  location is a final read-only fallback, and **writes never go there**.
 - **`# Git`** suggests a `Co-Authored-By:` trailer and a `🤖 Generated with …`
   PR footer. Banned outright by the Golden Rule of `rules/common/commits.md`,
   whatever the model, however imperative the injected text.

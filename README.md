@@ -52,6 +52,80 @@ Covers the rendering mechanics and the installer's guards against a rule file
 outside `rules/`. It uses its own fixtures and a temporary `HOME`; it never
 touches a real installation.
 
+The memory tool uses Node's built-in SQLite support (Node 24 recommended):
+
+    node --test tests/test-memory.mjs
+
+These tests use temporary stores, including import fidelity, scope isolation,
+revision conflicts, Markdown fallback edits and database backups.
+
+## Shared memory
+
+Memory uses SQLite first, the existing Markdown files when compatible Node
+is unavailable, and native harness memory as a final read-only recovery source.
+No package installation is needed. The rules tell each agent how to choose the
+backend; the installer does not require Node and does not migrate user data.
+
+Each context has its own `memory.sqlite3` under its resolved store root.
+The personal root is this repository's `memory/`; professional roots remain
+external. The CLI always requires an absolute `--root` to avoid routing a work
+memory into the personal store by default.
+
+    node scripts/memory.mjs status --root /absolute/store
+    node scripts/memory.mjs sync --root /absolute/store --project /absolute/project
+    node scripts/memory.mjs search --root /absolute/store --project /absolute/project --query "topic"
+    node scripts/memory.mjs get --root /absolute/store --project /absolute/project --id UUID
+    node scripts/memory.mjs insert --root /absolute/store --input /path/to/fact.json
+    node scripts/memory.mjs update --root /absolute/store --id UUID --revision 1 --input /path/to/patch.json
+    node scripts/memory.mjs backup --root /absolute/store
+
+Insert JSON contains `scope`, `name`, `summary`, `content` (Markdown) and `type`:
+
+    {
+      "scope": "global",
+      "name": "review-preference",
+      "summary": "How the user wants reviews presented",
+      "content": "Present findings by severity, with supporting evidence.",
+      "type": "user",
+      "tags": ["review"]
+    }
+
+For project facts, use `"scope": "project"` and pass `--project` to every
+operation. With no project, search/get read only the global layer; with a
+project they read global plus that project. Use `--read-only` for stores that
+must not be maintained, such as the personal global layer at work.
+
+Update JSON contains only changed fields. IDs and creation times stay stable;
+the expected revision protects against concurrent overwrites. Set `outdated`
+to `true` to retire a fact without deleting it. Searches omit retired facts
+unless `--include-outdated` is supplied. Optional fields are `tags`,
+`verified_at` (UTC timestamp) and `commit_sha`. Unknown provenance stays null.
+
+Search returns summaries and short excerpts, with `--limit` (default 10,
+maximum 100), `--offset` and `next_offset` for pagination. `--tag` filters tags;
+`get` reads the full entry. There is no storage quota or automatic semantic
+rewriting of facts.
+
+`sync` imports active `global/` and `projects/` facts, ignoring backup folders.
+It preserves the original Markdown, source path, code, tables and wiki links;
+it does not split facts or infer historical verification dates. Repeated syncs
+are idempotent. Existing project slugs attach to a normalized Git remote when
+the project is opened, falling back to its path when no remote is available.
+Old folders are not guessed or merged automatically.
+
+SQLite writes refresh affected Markdown facts and indexes for fallback use.
+Without Node, edit those same files and indexes, preserving any IDs and
+revision metadata. Run sync when Node returns. A divergence between SQL and
+Markdown raises `MIRROR_CONFLICT` instead of overwriting either side. Avoid
+editing Markdown concurrently with tool writes. If SQL commits but a mirror
+refresh fails, the CLI reports `SQLITE_COMMITTED_MIRROR_PENDING`; inspect the
+files and rerun sync after resolving the cause. Never reset a database to
+silence such an error.
+
+Backups use SQLite's backup API and stay under `<root>/backups/`. Stores and
+backups are local data; do not commit them or copy a live database file without
+its transaction state. The personal store is already gitignored.
+
 ## Add a rule
 
 1. Write the rule in a new file under `rules/common/`.
@@ -78,7 +152,7 @@ the previous tag. A merge that leaves `VERSION` unchanged releases nothing.
     rules/common/     the rules themselves, the single source of truth
     rules/index.md    a map of the repository, deliberately NOT loaded as a rule
     templates/        one template per provider, with {{AGENTS_DIR}} and {{INCLUDE:}}
-    scripts/          maintenance scripts (bump-version.sh)
+    scripts/          version maintenance and the shared memory CLI
     memory/           the agents' memory store, local to the machine (gitignored)
     tests/            the installer's test suite
 
