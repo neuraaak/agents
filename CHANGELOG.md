@@ -6,6 +6,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-08
+
 ### Ajouté
 
 - Mémoire SQLite locale avec recherche textuelle, portées globale/projet,
@@ -78,6 +80,7 @@ Résumé de l'historique git avant ce changelog :
 - Nouvelles rules : sécurité, honnêteté directe, commits, hygiène du
   contexte, bornes de la mémoire.
 
-[Unreleased]: https://github.com/neuraaak/agents/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/neuraaak/agents/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/neuraaak/agents/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/neuraaak/agents/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/neuraaak/agents/releases/tag/v1.0.0
