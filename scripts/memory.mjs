@@ -1,8 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
+    closeSync,
+    constants as fsConstants,
     existsSync,
+    fstatSync,
+    ftruncateSync,
     lstatSync,
+    openSync,
+    writeSync,
     mkdirSync,
     readFileSync,
     readdirSync,
@@ -885,7 +891,22 @@ export class MemoryStore {
             // Windows refuse de remplacer un fichier ouvert sans partage de suppression
             // (editeur, outil de lecture d'un agent) ; l'ecriture directe reste permise.
             if (error.code !== "EPERM" || !existsSync(path)) throw error;
-            writeFileSync(path, text, "utf8");
+            // Contrairement au rename, l'ecriture directe suivrait un lien : le refuser.
+            if (lstatSync(path).isSymbolicLink())
+                fail("Linked memory paths are not supported");
+            const fd = openSync(
+                path,
+                fsConstants.O_WRONLY | (fsConstants.O_NOFOLLOW ?? 0),
+            );
+            try {
+                const stat = fstatSync(fd);
+                if (!stat.isFile() || stat.nlink !== 1)
+                    fail("Linked memory paths are not supported");
+                ftruncateSync(fd);
+                writeSync(fd, text, 0, "utf8");
+            } finally {
+                closeSync(fd);
+            }
         } finally {
             if (existsSync(temp)) unlinkSync(temp);
         }
