@@ -881,6 +881,11 @@ export class MemoryStore {
         });
         try {
             renameSync(temp, path);
+        } catch (error) {
+            // Windows refuse de remplacer un fichier ouvert sans partage de suppression
+            // (editeur, outil de lecture d'un agent) ; l'ecriture directe reste permise.
+            if (error.code !== "EPERM" || !existsSync(path)) throw error;
+            writeFileSync(path, text, "utf8");
         } finally {
             if (existsSync(temp)) unlinkSync(temp);
         }
@@ -949,18 +954,21 @@ export class MemoryStore {
                     )
                     .all()
                     .filter((row) => dirname(row.source_path) === layer);
-                // Une fiche ecartee par le sync garde sa ligne : d'autres agents ne lisent que l'index.
+                // Restent dans l'index : une fiche ecartee par le sync, et un renvoi vers un
+                // autre dossier, car d'autres agents ne lisent que l'index.
                 const indexPath = this.filePath(`${layer}/MEMORY.md`);
                 const listed = new Set(rows.map((row) => basename(row.source_path)));
                 const kept = existsSync(indexPath)
                     ? readFileSync(indexPath, "utf8")
                           .split(/\r?\n/)
                           .filter((line) => {
-                              const file = line.match(/^- \[[^\]]*\]\(([^)/]+\.md)\)/)?.[1];
+                              const target = line.match(/^- \[[^\]]*\]\(([^)]+\.md)\)/)?.[1];
+                              if (target === undefined) return false;
+                              if (target.includes("/"))
+                                  return !target.startsWith("./");
                               return (
-                                  file !== undefined &&
-                                  !listed.has(file) &&
-                                  blocked.some((issue) => issue.path === `${layer}/${file}`)
+                                  !listed.has(target) &&
+                                  blocked.some((issue) => issue.path === `${layer}/${target}`)
                               );
                           })
                     : [];
