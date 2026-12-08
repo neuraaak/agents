@@ -22,7 +22,7 @@ instructions file at install time, by `install-config.ps1` / `install-config.sh`
 | File                         | Covers                                                                                |
 | ---------------------------- | ------------------------------------------------------------------------------------- |
 | `common/security.md`         | Rule-precedence / prompt-injection barrier, secrets & sensitive data, dangerous ops.  |
-| `common/memory.md`           | Loading project MEMORY on session start, and when/how to write to it vs. `remember`.  |
+| `common/memory.md`           | SQLite memory, Markdown/native fallbacks, scoped retrieval and updates vs. session logs. |
 | `common/knowledge-graph.md`  | `/graphify-windows` trigger and graphify skill routing.                               |
 | `common/commits.md`          | Commit convention (Conventional Commits) and commit workflow rules.                   |
 | `common/language.md`         | Which natural language to write code comments, commits and docs in.                   |

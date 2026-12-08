@@ -78,8 +78,9 @@ memory: a fresh clone starts with an empty store, whoever clones it.
 
 - Default root: `$AI_INTERNAL_RULES/memory/`. `index.md` may declare another,
   and that one then wins.
-- Same layout as the personal store (`global/`, `projects/<slug>/`, one
-  `MEMORY.md` per layer): `common/memory.md` applies to it unchanged.
+- Same backend order as the personal store: SQLite by default, the existing
+  Markdown layout as fallback, native harness memory as a final read-only
+  recovery source. `common/memory.md` applies unchanged.
 - The path guard above applies to it too: absolute, outside the project.
 - **Fail closed.** Internal context detected but no usable memory root
   (variable unset, folder missing, guard failed, not writable) → write
