@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -623,4 +623,65 @@ test('a shared store is refused in the personal layout and a group name cannot b
   assert.equal(result.status, 1);
   assert.match(result.stderr, /PROJECT_NAME_CONFLICT: outils is a group folder/);
   assert.equal(existsSync(join(shared, 'projects/outils/x.md')), false);
+});
+
+test('a regenerated index keeps references to facts of another folder', async (t) => {
+  const { shared, poste } = await proFixture(t);
+  markdown(shared, 'projects/outil/MEMORY.md', '# Memory index\n\n- [Commun](../../global/commun.md) — renvoi\n- [Local](./local.md) — doublon local\n');
+  const store = await poste('a');
+  const project = store.project({ key: 'pro:outil', slug: 'outil' });
+  store.insert({ ...fact('local'), scope: 'project' }, project.id);
+  store.flush();
+  const index = readFileSync(join(shared, 'projects/outil/MEMORY.md'), 'utf8');
+  assert.match(index, /\[Commun\]\(\.\.\/\.\.\/global\/commun\.md\) — renvoi/);
+  assert.match(index, /\[local\]\(local\.md\)/);
+  assert.doesNotMatch(index, /\.\/local\.md/);
+});
+
+test('a fact held open without delete sharing is still exported', { skip: process.platform !== 'win32' }, async (t) => {
+  const { root, store } = await fixture(t);
+  const original = store.insert(fact());
+  store.flush();
+  const path = join(root, 'global/preference.md');
+  // Comme un editeur ou un outil d'agent : lecture/ecriture partagees, suppression refusee.
+  const holder = spawn('powershell', ['-NoProfile', '-Command',
+    `$f = [IO.File]::Open('${path}', 'Open', 'Read', 'ReadWrite'); 'ready'; Start-Sleep 30`]);
+  await new Promise((resolveReady, reject) => {
+    holder.stdout.on('data', (data) => String(data).includes('ready') && resolveReady());
+    holder.on('error', reject);
+  });
+  try {
+    store.update(original.id, 1, { content: 'Modifie pendant la lecture.' });
+    assert.deepEqual(store.flush(), { mirrored: 1 });
+    assert.match(readFileSync(path, 'utf8'), /Modifie pendant la lecture\./);
+  } finally {
+    const exited = new Promise((resolveExit) => holder.on('exit', resolveExit));
+    holder.kill();
+    await exited;
+  }
+});
+
+test('the direct write fallback refuses a fact file with another hard link', { skip: process.platform !== 'win32' }, async (t) => {
+  const { root, store } = await fixture(t);
+  const original = store.insert(fact());
+  store.flush();
+  const path = join(root, 'global/preference.md');
+  const outside = join(root, 'ailleurs.txt');
+  linkSync(path, outside);
+  const before = readFileSync(outside, 'utf8');
+  const holder = spawn('powershell', ['-NoProfile', '-Command',
+    `$f = [IO.File]::Open('${path}', 'Open', 'Read', 'ReadWrite'); 'ready'; Start-Sleep 30`]);
+  await new Promise((resolveReady, reject) => {
+    holder.stdout.on('data', (data) => String(data).includes('ready') && resolveReady());
+    holder.on('error', reject);
+  });
+  try {
+    store.update(original.id, 1, { content: 'Ne doit pas traverser le lien.' });
+    assert.match(store.flush().errors[0].error, /Linked memory paths/);
+    assert.equal(readFileSync(outside, 'utf8'), before);
+  } finally {
+    const exited = new Promise((resolveExit) => holder.on('exit', resolveExit));
+    holder.kill();
+    await exited;
+  }
 });
